@@ -14,6 +14,42 @@ const CONTRAST_COLOR_MAP = {
 
 // Memoize any color name we haven't precomputed so we only pay the DOM cost once.
 const contrastColorCache = {};
+const CONFIG = {
+    // GitHub orgs where only the repo name is shown (owner omitted) in tab group labels
+    githubShortOwners: ['linkedin-multiproduct'],
+};
+
+function updateReadingListInfo() {
+    chrome.readingList.query({}, function(entries) {
+        const infoEl = document.getElementById('readingListInfo');
+        const unread = entries.filter(e => !e.hasBeenRead).length;
+        const total = entries.length;
+        if (total > 0) {
+            infoEl.innerHTML = '';
+
+            const countSpan = document.createElement('span');
+            countSpan.textContent = `📚 ${unread} unread · ${total} total saved`;
+            infoEl.appendChild(countSpan);
+
+            const copyBtn = document.createElement('button');
+            copyBtn.className = 'copy-list-btn';
+            copyBtn.textContent = 'Copy List';
+            copyBtn.addEventListener('click', function() {
+                const lines = entries.map(e => `- [${e.title}](${e.url})`).join('\n');
+                const text = `# Reading List (${total} items)\n\n${lines}`;
+                navigator.clipboard.writeText(text).then(function() {
+                    copyBtn.textContent = 'Copied!';
+                    setTimeout(() => copyBtn.textContent = 'Copy List', 1500);
+                });
+            });
+            infoEl.appendChild(copyBtn);
+
+            infoEl.classList.add('has-items');
+        } else {
+            infoEl.classList.remove('has-items');
+        }
+    });
+}
 
 function getContrastColor(colorName) {
     const precomputed = CONTRAST_COLOR_MAP[colorName];
@@ -45,12 +81,11 @@ function update_group_info(groupElement, groupId)
 {
     const groupIDInt = parseInt(groupId);
     if (groupIDInt > 0){
-        const tabGroup = chrome.tabGroups.get(groupIDInt,
-            function(grp) {
-                groupElement.textContent = grp.title;
-                var grpColor = grp.color;
-                groupElement.style.backgroundColor = grpColor;
-                groupElement.style.color = getContrastColor(grpColor);
+        chrome.tabGroups.get(groupIDInt, function(grp) {
+            const titleSpan = groupElement.querySelector('.group-title-text');
+            if (titleSpan) titleSpan.textContent = grp.title;
+            groupElement.style.backgroundColor = grp.color;
+            groupElement.style.color = getContrastColor(grp.color);
         });
     }
 }
@@ -76,7 +111,38 @@ function displayGroup(tabGroups, groupId, tabCounter){
             tabElement.className = 'tab-item tab-item-dup4';
         }
 
-        tabElement.textContent = tab.title;
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'tab-title-text';
+        titleSpan.textContent = tab.title;
+        tabElement.appendChild(titleSpan);
+
+        const saveBtn = document.createElement('button');
+        saveBtn.className = 'save-tab-btn';
+        saveBtn.textContent = '🔖';
+        saveBtn.title = 'Save to Reading List & close';
+        saveBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            chrome.readingList.addEntry({ title: tab.title, url: tab.url, hasBeenRead: false }, function() {
+                chrome.tabs.remove(tabId, function() {
+                    tabElement.remove();
+                    updateReadingListInfo();
+                });
+            });
+        });
+        tabElement.appendChild(saveBtn);
+
+        const closeBtn = document.createElement('button');
+        closeBtn.className = 'close-tab-btn';
+        closeBtn.textContent = '×';
+        closeBtn.title = 'Close tab';
+        closeBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            chrome.tabs.remove(tabId, function() {
+                tabElement.remove();
+            });
+        });
+        tabElement.appendChild(closeBtn);
+
         tabElement.setAttribute('data-tab-id', tabId);
         tabElement.addEventListener('click', function() {
             for (const tab1 of tabCounter[tab.title]) {
@@ -184,8 +250,12 @@ function popup() {
                 var grpList = document.createElement('div');
                 grpList.className = 'grp-list';
 
-                // Populate the list with tabs
-                chrome.tabs.query({ windowId: window.id }, function (tabs) {
+                // Populate the list with tabs.
+                // `window.tabs` is already populated by the surrounding
+                // chrome.windows.getAll({ populate: true }) call above, so
+                // there's no need for a second chrome.tabs.query round trip
+                // per window.
+                var tabs = window.tabs;
                 var tabGroups = {};
                 var tabCounter = {};
                 tabs.forEach(function (tab) {
@@ -199,7 +269,12 @@ function popup() {
                     tabCounter[tab.title].push(tab);
                 });
 
-                for (const groupId in tabGroups) {
+                const groupIds = Array.from(new Set(tabs.map(tab => tab.groupId)));
+                groupIds.sort((a, b) =>
+                    (a === chrome.tabGroups.TAB_GROUP_ID_NONE) -
+                    (b === chrome.tabGroups.TAB_GROUP_ID_NONE)
+                );
+                for (const groupId of groupIds) {
                     //create group div
                     var groupDiv = document.createElement('details');
                     groupDiv.className = 'group';
@@ -207,8 +282,56 @@ function popup() {
 
                     // Create a heading for the groups
                     var groupHeading = document.createElement('summary');
-                    groupHeading.textContent = 'Ungrouped';
                     groupHeading.className = 'group-heading';
+
+                    var groupTitleSpan = document.createElement('span');
+                    groupTitleSpan.className = 'group-title-text';
+                    groupTitleSpan.textContent = 'Ungrouped';
+                    groupHeading.appendChild(groupTitleSpan);
+
+                    var saveGroupBtn = document.createElement('button');
+                    saveGroupBtn.className = 'save-group-btn';
+                    saveGroupBtn.textContent = '🔖';
+                    saveGroupBtn.title = 'Save all to Reading List & close';
+                    saveGroupBtn.addEventListener('click', async function(e) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const groupTabs = tabGroups[groupId].filter(t => !t.pinned);
+                        await Promise.all(groupTabs.map(tab =>
+                            new Promise(resolve => chrome.readingList.addEntry(
+                                { title: tab.title, url: tab.url, hasBeenRead: false }, resolve))
+                        ));
+                        await new Promise(resolve => chrome.tabs.remove(groupTabs.map(t => t.id), resolve));
+                        groupDiv.remove();
+                        updateReadingListInfo();
+                    });
+                    groupHeading.appendChild(saveGroupBtn);
+
+                    var dumpGroupBtn = document.createElement('button');
+                    dumpGroupBtn.className = 'dump-group-btn';
+                    dumpGroupBtn.textContent = '📄';
+                    dumpGroupBtn.title = 'Dump group content to Markdown file';
+                    dumpGroupBtn.addEventListener('click', async function(e) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const originalText = dumpGroupBtn.textContent;
+                        dumpGroupBtn.textContent = '⏳';
+                        dumpGroupBtn.disabled = true;
+                        try {
+                            const groupName = groupTitleSpan.textContent || 'Ungrouped';
+                            await dumpGroupToMarkdown(tabGroups[groupId], groupName);
+                            dumpGroupBtn.textContent = '✓';
+                        } catch (err) {
+                            console.error('Dump failed:', err);
+                            dumpGroupBtn.textContent = '⚠️';
+                        } finally {
+                            setTimeout(() => {
+                                dumpGroupBtn.textContent = originalText;
+                                dumpGroupBtn.disabled = false;
+                            }, 1500);
+                        }
+                    });
+                    groupHeading.appendChild(dumpGroupBtn);
                     groupDiv.appendChild(groupHeading);
 
                     // Create a list for each group
@@ -222,7 +345,6 @@ function popup() {
                 }
                 // Append the list to the window div
                 windowUl.appendChild(grpList);
-                });
             });
         });
 
@@ -249,40 +371,162 @@ async function sortTabByNameWithinGroup() {
   // Get all open tabs in the current window
   const tabs = await chrome.tabs.query({ currentWindow: true });
 
-  // 1. Chunk tabs based on visual grouping (Pinned vs Unpinned, Group ID)
-  // This preserves the order of groups in the window
-  const chunks = [];
-  if (tabs.length > 0) {
-    let currentChunk = [tabs[0]];
-    for (let i = 1; i < tabs.length; i++) {
-      const prev = tabs[i - 1];
-      const curr = tabs[i];
-
-      // Start a new chunk if pinned status changes or group ID changes
-      if (prev.pinned !== curr.pinned || prev.groupId !== curr.groupId) {
-        chunks.push(currentChunk);
-        currentChunk = [];
+  const pinnedTabs = [];
+  const ungroupedTabs = [];
+  const groupedTabs = new Map();
+  for (const tab of tabs) {
+    if (tab.pinned) {
+      pinnedTabs.push(tab);
+    } else if (tab.groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) {
+      ungroupedTabs.push(tab);
+    } else {
+      if (!groupedTabs.has(tab.groupId)) {
+        groupedTabs.set(tab.groupId, []);
       }
-      currentChunk.push(curr);
+      groupedTabs.get(tab.groupId).push(tab);
     }
-    chunks.push(currentChunk);
   }
 
-  // 2. Sort tabs within each chunk by title
-  chunks.forEach(chunk => {
-    chunk.sort((a, b) => a.title.localeCompare(b.title));
-  });
+  const groups = await Promise.all(
+    Array.from(groupedTabs.keys(), groupId => chrome.tabGroups.get(groupId))
+  );
+  groups.sort((a, b) => a.title.localeCompare(b.title));
 
-  // 3. Move tabs to their new positions
-  // We move chunk by chunk to reconstruct the window order
   let currentIndex = 0;
-  for (const chunk of chunks) {
-    const tabIds = chunk.map(t => t.id);
-    if (tabIds.length > 0) {
-      await chrome.tabs.move(tabIds, { index: currentIndex });
-      currentIndex += tabIds.length;
+  async function moveSortedTabs(tabsToSort) {
+    tabsToSort.sort((a, b) => a.title.localeCompare(b.title));
+    for (const tab of tabsToSort) {
+      await chrome.tabs.move(tab.id, { index: currentIndex });
+      currentIndex++;
     }
   }
+
+  // Chrome requires pinned tabs to remain before all groups and unpinned tabs.
+  await moveSortedTabs(pinnedTabs);
+  for (const group of groups) {
+    await chrome.tabGroups.move(group.id, { index: currentIndex });
+    await moveSortedTabs(groupedTabs.get(group.id));
+  }
+  await moveSortedTabs(ungroupedTabs);
+}
+
+// ---------- Group content dump ----------
+
+// Runs inside each target tab. Extracts main readable text.
+function extractPageContent() {
+    function cleanText(t) {
+        return (t || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    }
+    // Try common article containers first
+    const selectors = ['article', 'main', '[role="main"]', '.post', '.entry-content', '.article-content'];
+    for (const sel of selectors) {
+        const el = document.querySelector(sel);
+        if (el && el.innerText && el.innerText.trim().length > 200) {
+            return {
+                title: document.title,
+                url: location.href,
+                content: cleanText(el.innerText),
+                extractedFrom: sel,
+            };
+        }
+    }
+    // Fallback: body, but strip nav/footer/aside/script/style
+    const clone = document.body ? document.body.cloneNode(true) : null;
+    if (clone) {
+        clone.querySelectorAll('script,style,noscript,nav,footer,aside,header,form,iframe').forEach(n => n.remove());
+        return {
+            title: document.title,
+            url: location.href,
+            content: cleanText(clone.innerText),
+            extractedFrom: 'body',
+        };
+    }
+    return { title: document.title, url: location.href, content: '', extractedFrom: 'none' };
+}
+
+async function extractTabContent(tab) {
+    // Skip non-http(s) tabs (chrome://, chrome-extension://, file://, etc.)
+    if (!/^https?:\/\//i.test(tab.url || '')) {
+        return { title: tab.title, url: tab.url, content: '', extractedFrom: 'skipped (non-http)' };
+    }
+    try {
+        const results = await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            func: extractPageContent,
+        });
+        if (results && results[0] && results[0].result) return results[0].result;
+        return { title: tab.title, url: tab.url, content: '', extractedFrom: 'no-result' };
+    } catch (err) {
+        return { title: tab.title, url: tab.url, content: '', extractedFrom: 'error: ' + (err && err.message ? err.message : String(err)) };
+    }
+}
+
+function sanitizeFilename(name) {
+    return (name || 'group').replace(/[^\w\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'group';
+}
+
+async function dumpGroupToMarkdown(tabs, groupName) {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const parts = [];
+    parts.push(`# Tab Group Dump: ${groupName}`);
+    parts.push(`\nGenerated: ${new Date().toString()}`);
+    parts.push(`Tabs: ${tabs.length}\n`);
+    parts.push('## Index\n');
+    tabs.forEach((t, i) => parts.push(`${i + 1}. [${t.title}](${t.url})`));
+    parts.push('\n---\n');
+
+    // Extract sequentially to be gentle on memory (some pages are huge)
+    for (let i = 0; i < tabs.length; i++) {
+        const tab = tabs[i];
+        const data = await extractTabContent(tab);
+        parts.push(`\n## ${i + 1}. ${data.title || tab.title}`);
+        parts.push(`\n**URL:** ${data.url || tab.url}`);
+        parts.push(`**Extracted from:** \`${data.extractedFrom}\`\n`);
+        parts.push(data.content || '_(no content extracted)_');
+        parts.push('\n\n---\n');
+    }
+
+    const markdown = parts.join('\n');
+    const blob = new Blob([markdown], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const filename = `tab-dump_${sanitizeFilename(groupName)}_${timestamp}.md`;
+    await new Promise((resolve, reject) => {
+        chrome.downloads.download({ url, filename, saveAs: true }, (downloadId) => {
+            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+            else resolve(downloadId);
+        });
+    });
+    // Revoke later; give Chrome time to read the blob
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function moveDuplicatesToNewWindow() {
+    const allTabs = await chrome.tabs.query({});
+
+    const titleMap = {};
+    for (const tab of allTabs) {
+        if (tab.pinned) continue;
+        if (!titleMap[tab.title]) titleMap[tab.title] = [];
+        titleMap[tab.title].push(tab);
+    }
+
+    const tabsToMove = [];
+    for (const title in titleMap) {
+        if (titleMap[title].length > 1) {
+            tabsToMove.push(...titleMap[title].slice(1));
+        }
+    }
+
+    if (tabsToMove.length === 0) return;
+
+    const newWindow = await chrome.windows.create({ tabId: tabsToMove[0].id });
+    if (tabsToMove.length > 1) {
+        const remainingIds = tabsToMove.slice(1).map(t => t.id);
+        await chrome.tabs.move(remainingIds, { windowId: newWindow.id, index: -1 });
+    }
+
+    document.getElementById('tabList').innerHTML = '';
+    popup();
 }
 
 // Button event handlers
@@ -302,6 +546,39 @@ document.getElementById('expandBtn').addEventListener('click', function() {
     detailsElements.forEach(function(details) {
         details.setAttribute('open', true);
     });
+});
+
+document.getElementById('moveDupesBtn').addEventListener('click', async function() {
+    await moveDuplicatesToNewWindow();
+});
+
+async function groupGithubTabsByRepo() {
+    const tabs = await chrome.tabs.query({ currentWindow: true, groupId: -1 });
+
+    const repoMap = {};
+    for (const tab of tabs) {
+        try {
+            const url = new URL(tab.url);
+            if (url.hostname !== 'github.com') continue;
+            const parts = url.pathname.split('/').filter(Boolean);
+            if (parts.length < 2) continue;
+            const repo = CONFIG.githubShortOwners.includes(parts[0]) ? parts[1] : `${parts[0]}/${parts[1]}`;
+            if (!repoMap[repo]) repoMap[repo] = [];
+            repoMap[repo].push(tab.id);
+        } catch (e) { /* skip invalid URLs */ }
+    }
+
+    for (const [repo, tabIds] of Object.entries(repoMap)) {
+        const groupId = await chrome.tabs.group({ tabIds });
+        await chrome.tabGroups.update(groupId, { title: repo });
+    }
+
+    document.getElementById('tabList').innerHTML = '';
+    popup();
+}
+
+document.getElementById('groupGithubBtn').addEventListener('click', async function() {
+    await groupGithubTabsByRepo();
 });
 
 document.getElementById('collapseBtn').addEventListener('click', function() {
@@ -331,4 +608,8 @@ function switchTabGroup(groupId) {
   });
 }
 
-document.addEventListener('DOMContentLoaded', popup);
+
+document.addEventListener('DOMContentLoaded', function() {
+    popup();
+    updateReadingListInfo();
+});

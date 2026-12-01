@@ -29,7 +29,7 @@ h1 {
 /* Controls Container */
 .controls {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 8px;
   margin-bottom: 20px;
 }
@@ -56,6 +56,40 @@ button:hover {
 button:active {
   transform: translateY(0);
   box-shadow: none;
+}
+
+/* Reading List Info Box */
+.reading-list-info {
+  display: none;
+  background-color: #e8f4fd;
+  border: 1px solid #bee3f8;
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #2b6cb0;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.copy-list-btn {
+  font-size: 11px;
+  padding: 3px 8px;
+  background-color: #2b6cb0;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.copy-list-btn:hover {
+  background-color: #1a4f8a;
+  transform: none;
+}
+
+.reading-list-info.has-items {
+  display: flex;
 }
 
 /* Tab List Container */
@@ -183,6 +217,46 @@ details[open] > summary {
   font-size: 13px;
   padding: 8px 12px;
   background-color: #f8f9fa;
+  display: flex;
+  align-items: center;
+}
+
+.group-title-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.save-group-btn,
+.dump-group-btn {
+  opacity: 0;
+  transition: opacity 0.2s;
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  box-shadow: none;
+  flex-shrink: 0;
+}
+
+.group-heading:hover .save-group-btn,
+.group-heading:hover .dump-group-btn {
+  opacity: 1;
+}
+
+.save-group-btn:hover,
+.dump-group-btn:hover {
+  background: none;
+  transform: none;
+}
+
+.dump-group-btn:disabled {
+  opacity: 1;
+  cursor: wait;
 }
 
 /* Tab List inside groups */
@@ -204,12 +278,50 @@ ul { /* Reset default ul padding for dynamic elements */
   margin: 2px 0;
   border-radius: 4px;
   cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-size: 13px;
   transition: background-color 0.15s;
   border-left: 3px solid transparent;
+  display: flex;
+  align-items: center;
+}
+
+.tab-title-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.save-tab-btn,
+.close-tab-btn {
+  opacity: 0;
+  transition: opacity 0.2s;
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  color: #6c757d;
+  box-shadow: none;
+  flex-shrink: 0;
+}
+
+.tab-item:hover .save-tab-btn,
+.tab-item:hover .close-tab-btn {
+  opacity: 1;
+}
+
+.save-tab-btn:hover {
+  background: none;
+  transform: none;
+}
+
+.close-tab-btn:hover {
+  color: #dc3545;
+  background: none;
+  transform: none;
 }
 
 .tab-item:hover {
