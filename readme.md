@@ -2,9 +2,11 @@
 
 Here is an chrome tab manager extension. It has the following functionailities:
 * List the existing chrome tabs grouped by window and tab groups.
+* Sort the tabs by name so that similar tabs by name are be placed together and easier to identify - this sorting respect the tabs and will only sort within tabs
 * Sort the current window's tab groups by name ahead of all ungrouped tabs, and sort tabs by name within each group and among ungrouped tabs. Pinned tabs stay at the front and are sorted separately.
 * Duplicated tabs (by tab name) are highlighted
 * Name/Rename an window that survives through chrome restarts
+* Group GitHub tabs by repository, reusing matching groups in the current window. The GitHub grouping button also shortens existing and new `LinkedIn-*/repo` group names to `*/repo` (case-insensitive), for example `LinkedIn-sandbox/rai-darwin` becomes `sandbox/rai-darwin`.
 
 <img width="437" height="375" alt="Screenshot 2025-12-01 at 2 43 45 PM" src="https://github.com/user-attachments/assets/503599fb-b1dd-4eca-b6cd-4a6df39fcd68" />
 
