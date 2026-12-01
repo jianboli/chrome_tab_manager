@@ -281,6 +281,32 @@ function popup() {
                         updateReadingListInfo();
                     });
                     groupHeading.appendChild(saveGroupBtn);
+
+                    var dumpGroupBtn = document.createElement('button');
+                    dumpGroupBtn.className = 'dump-group-btn';
+                    dumpGroupBtn.textContent = '📄';
+                    dumpGroupBtn.title = 'Dump group content to Markdown file';
+                    dumpGroupBtn.addEventListener('click', async function(e) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const originalText = dumpGroupBtn.textContent;
+                        dumpGroupBtn.textContent = '⏳';
+                        dumpGroupBtn.disabled = true;
+                        try {
+                            const groupName = groupTitleSpan.textContent || 'Ungrouped';
+                            await dumpGroupToMarkdown(tabGroups[groupId], groupName);
+                            dumpGroupBtn.textContent = '✓';
+                        } catch (err) {
+                            console.error('Dump failed:', err);
+                            dumpGroupBtn.textContent = '⚠️';
+                        } finally {
+                            setTimeout(() => {
+                                dumpGroupBtn.textContent = originalText;
+                                dumpGroupBtn.disabled = false;
+                            }, 1500);
+                        }
+                    });
+                    groupHeading.appendChild(dumpGroupBtn);
                     groupDiv.appendChild(groupHeading);
 
                     // Create a list for each group
@@ -355,6 +381,96 @@ async function sortTabByNameWithinGroup() {
       currentIndex += tabIds.length;
     }
   }
+}
+
+// ---------- Group content dump ----------
+
+// Runs inside each target tab. Extracts main readable text.
+function extractPageContent() {
+    function cleanText(t) {
+        return (t || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    }
+    // Try common article containers first
+    const selectors = ['article', 'main', '[role="main"]', '.post', '.entry-content', '.article-content'];
+    for (const sel of selectors) {
+        const el = document.querySelector(sel);
+        if (el && el.innerText && el.innerText.trim().length > 200) {
+            return {
+                title: document.title,
+                url: location.href,
+                content: cleanText(el.innerText),
+                extractedFrom: sel,
+            };
+        }
+    }
+    // Fallback: body, but strip nav/footer/aside/script/style
+    const clone = document.body ? document.body.cloneNode(true) : null;
+    if (clone) {
+        clone.querySelectorAll('script,style,noscript,nav,footer,aside,header,form,iframe').forEach(n => n.remove());
+        return {
+            title: document.title,
+            url: location.href,
+            content: cleanText(clone.innerText),
+            extractedFrom: 'body',
+        };
+    }
+    return { title: document.title, url: location.href, content: '', extractedFrom: 'none' };
+}
+
+async function extractTabContent(tab) {
+    // Skip non-http(s) tabs (chrome://, chrome-extension://, file://, etc.)
+    if (!/^https?:\/\//i.test(tab.url || '')) {
+        return { title: tab.title, url: tab.url, content: '', extractedFrom: 'skipped (non-http)' };
+    }
+    try {
+        const results = await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            func: extractPageContent,
+        });
+        if (results && results[0] && results[0].result) return results[0].result;
+        return { title: tab.title, url: tab.url, content: '', extractedFrom: 'no-result' };
+    } catch (err) {
+        return { title: tab.title, url: tab.url, content: '', extractedFrom: 'error: ' + (err && err.message ? err.message : String(err)) };
+    }
+}
+
+function sanitizeFilename(name) {
+    return (name || 'group').replace(/[^\w\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'group';
+}
+
+async function dumpGroupToMarkdown(tabs, groupName) {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const parts = [];
+    parts.push(`# Tab Group Dump: ${groupName}`);
+    parts.push(`\nGenerated: ${new Date().toString()}`);
+    parts.push(`Tabs: ${tabs.length}\n`);
+    parts.push('## Index\n');
+    tabs.forEach((t, i) => parts.push(`${i + 1}. [${t.title}](${t.url})`));
+    parts.push('\n---\n');
+
+    // Extract sequentially to be gentle on memory (some pages are huge)
+    for (let i = 0; i < tabs.length; i++) {
+        const tab = tabs[i];
+        const data = await extractTabContent(tab);
+        parts.push(`\n## ${i + 1}. ${data.title || tab.title}`);
+        parts.push(`\n**URL:** ${data.url || tab.url}`);
+        parts.push(`**Extracted from:** \`${data.extractedFrom}\`\n`);
+        parts.push(data.content || '_(no content extracted)_');
+        parts.push('\n\n---\n');
+    }
+
+    const markdown = parts.join('\n');
+    const blob = new Blob([markdown], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const filename = `tab-dump_${sanitizeFilename(groupName)}_${timestamp}.md`;
+    await new Promise((resolve, reject) => {
+        chrome.downloads.download({ url, filename, saveAs: true }, (downloadId) => {
+            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+            else resolve(downloadId);
+        });
+    });
+    // Revoke later; give Chrome time to read the blob
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 async function moveDuplicatesToNewWindow() {

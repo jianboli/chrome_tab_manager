@@ -8,7 +8,12 @@
     "tabGroups",
     "windows",
     "storage",
-    "readingList"
+    "readingList",
+    "scripting",
+    "downloads"
+  ],
+  "host_permissions": [
+    "<all_urls>"
   ],
   "action": {
     "default_popup": "popup.html",
