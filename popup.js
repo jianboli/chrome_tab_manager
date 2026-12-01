@@ -409,25 +409,65 @@ document.getElementById('moveDupesBtn').addEventListener('click', async function
     await moveDuplicatesToNewWindow();
 });
 
-async function groupGithubTabsByRepo() {
-    const tabs = await chrome.tabs.query({ currentWindow: true, groupId: -1 });
+function normalizeGithubGroupTitle(title) {
+    return title.replace(/^linkedin-(?=[^/]+\/[^/]+)/i, '');
+}
 
+async function groupGithubTabsByRepo() {
+    const windowTabs = await chrome.tabs.query({ currentWindow: true });
+    if (windowTabs.length === 0) return;
+    const currentWindowId = windowTabs[0].windowId;
+
+    // Map existing tab-group titles to their group IDs so we can reuse them.
+    const existingGroups = await chrome.tabGroups.query({ windowId: currentWindowId });
+    const titleToGroupId = {};
+    for (const g of existingGroups) {
+        if (!g.title) continue;
+        const title = normalizeGithubGroupTitle(g.title);
+        if (title !== g.title) {
+            await chrome.tabGroups.update(g.id, { title });
+        }
+        titleToGroupId[title] = g.id;
+    }
+
+    // Insertion index for newly created groups: right after the last tab that
+    // already belongs to a group, so new groups sit behind the last existing group.
+    let insertIndex = -1;
+    for (const t of windowTabs) {
+        if (t.groupId !== -1 && t.index > insertIndex) insertIndex = t.index;
+    }
+    insertIndex += 1;
+
+    // Collect ungrouped GitHub tabs bucketed by repo.
     const repoMap = {};
-    for (const tab of tabs) {
+    for (const tab of windowTabs) {
+        if (tab.groupId !== -1) continue;
         try {
             const url = new URL(tab.url);
             if (url.hostname !== 'github.com') continue;
             const parts = url.pathname.split('/').filter(Boolean);
             if (parts.length < 2) continue;
-            const repo = CONFIG.githubShortOwners.includes(parts[0]) ? parts[1] : `${parts[0]}/${parts[1]}`;
+            const repo = normalizeGithubGroupTitle(
+                CONFIG.githubShortOwners.includes(parts[0]) ? parts[1] : `${parts[0]}/${parts[1]}`
+            );
             if (!repoMap[repo]) repoMap[repo] = [];
             repoMap[repo].push(tab.id);
         } catch (e) { /* skip invalid URLs */ }
     }
 
     for (const [repo, tabIds] of Object.entries(repoMap)) {
-        const groupId = await chrome.tabs.group({ tabIds });
-        await chrome.tabGroups.update(groupId, { title: repo });
+        if (titleToGroupId[repo] !== undefined) {
+            // Reuse existing group with the same title instead of creating a duplicate.
+            await chrome.tabs.group({ groupId: titleToGroupId[repo], tabIds });
+        } else {
+            const groupId = await chrome.tabs.group({ tabIds });
+            await chrome.tabGroups.update(groupId, { title: repo });
+            try {
+                await chrome.tabGroups.move(groupId, { index: insertIndex });
+            } catch (e) { /* if move fails, leave group where Chrome placed it */ }
+            titleToGroupId[repo] = groupId;
+            insertIndex += tabIds.length;
+        }
     }
 
     document.getElementById('tabList').innerHTML = '';
