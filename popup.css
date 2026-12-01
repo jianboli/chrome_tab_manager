@@ -229,7 +229,8 @@ details[open] > summary {
   white-space: nowrap;
 }
 
-.save-group-btn {
+.save-group-btn,
+.dump-group-btn {
   opacity: 0;
   transition: opacity 0.2s;
   background: none;
@@ -242,13 +243,20 @@ details[open] > summary {
   flex-shrink: 0;
 }
 
-.group-heading:hover .save-group-btn {
+.group-heading:hover .save-group-btn,
+.group-heading:hover .dump-group-btn {
   opacity: 1;
 }
 
-.save-group-btn:hover {
+.save-group-btn:hover,
+.dump-group-btn:hover {
   background: none;
   transform: none;
+}
+
+.dump-group-btn:disabled {
+  opacity: 1;
+  cursor: wait;
 }
 
 /* Tab List inside groups */
