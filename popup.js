@@ -253,7 +253,12 @@ function popup() {
                     tabCounter[tab.title].push(tab);
                 });
 
-                for (const groupId in tabGroups) {
+                const groupIds = Array.from(new Set(tabs.map(tab => tab.groupId)));
+                groupIds.sort((a, b) =>
+                    (a === chrome.tabGroups.TAB_GROUP_ID_NONE) -
+                    (b === chrome.tabGroups.TAB_GROUP_ID_NONE)
+                );
+                for (const groupId of groupIds) {
                     //create group div
                     var groupDiv = document.createElement('details');
                     groupDiv.className = 'group';
@@ -324,40 +329,43 @@ async function sortTabByNameWithinGroup() {
   // Get all open tabs in the current window
   const tabs = await chrome.tabs.query({ currentWindow: true });
 
-  // 1. Chunk tabs based on visual grouping (Pinned vs Unpinned, Group ID)
-  // This preserves the order of groups in the window
-  const chunks = [];
-  if (tabs.length > 0) {
-    let currentChunk = [tabs[0]];
-    for (let i = 1; i < tabs.length; i++) {
-      const prev = tabs[i - 1];
-      const curr = tabs[i];
-
-      // Start a new chunk if pinned status changes or group ID changes
-      if (prev.pinned !== curr.pinned || prev.groupId !== curr.groupId) {
-        chunks.push(currentChunk);
-        currentChunk = [];
+  const pinnedTabs = [];
+  const ungroupedTabs = [];
+  const groupedTabs = new Map();
+  for (const tab of tabs) {
+    if (tab.pinned) {
+      pinnedTabs.push(tab);
+    } else if (tab.groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) {
+      ungroupedTabs.push(tab);
+    } else {
+      if (!groupedTabs.has(tab.groupId)) {
+        groupedTabs.set(tab.groupId, []);
       }
-      currentChunk.push(curr);
+      groupedTabs.get(tab.groupId).push(tab);
     }
-    chunks.push(currentChunk);
   }
 
-  // 2. Sort tabs within each chunk by title
-  chunks.forEach(chunk => {
-    chunk.sort((a, b) => a.title.localeCompare(b.title));
-  });
+  const groups = await Promise.all(
+    Array.from(groupedTabs.keys(), groupId => chrome.tabGroups.get(groupId))
+  );
+  groups.sort((a, b) => a.title.localeCompare(b.title));
 
-  // 3. Move tabs to their new positions
-  // We move chunk by chunk to reconstruct the window order
   let currentIndex = 0;
-  for (const chunk of chunks) {
-    const tabIds = chunk.map(t => t.id);
-    if (tabIds.length > 0) {
-      await chrome.tabs.move(tabIds, { index: currentIndex });
-      currentIndex += tabIds.length;
+  async function moveSortedTabs(tabsToSort) {
+    tabsToSort.sort((a, b) => a.title.localeCompare(b.title));
+    for (const tab of tabsToSort) {
+      await chrome.tabs.move(tab.id, { index: currentIndex });
+      currentIndex++;
     }
   }
+
+  // Chrome requires pinned tabs to remain before all groups and unpinned tabs.
+  await moveSortedTabs(pinnedTabs);
+  for (const group of groups) {
+    await chrome.tabGroups.move(group.id, { index: currentIndex });
+    await moveSortedTabs(groupedTabs.get(group.id));
+  }
+  await moveSortedTabs(ungroupedTabs);
 }
 
 async function moveDuplicatesToNewWindow() {
